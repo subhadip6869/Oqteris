@@ -17,7 +17,10 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 
 /**
  * Encapsulates the extracted layout of a PDF page, including line-by-line text geometry,
@@ -131,6 +134,19 @@ public class PdfPageContent {
 
         public boolean isEmpty() {
             return lineRects.isEmpty();
+        }
+    }
+
+    /**
+     * Represents a single text search match on a page along with its normalized bounding rectangles.
+     */
+    public static class SearchMatch {
+        public final int pageIndex;
+        public final List<double[]> rects;
+
+        public SearchMatch(int pageIndex, List<double[]> rects) {
+            this.pageIndex = pageIndex;
+            this.rects = rects != null ? Collections.unmodifiableList(rects) : Collections.emptyList();
         }
     }
 
@@ -338,26 +354,109 @@ public class PdfPageContent {
     }
 
     /**
-     * Extracts text lines, character bounds, and page objects (images, signatures, annotations)
-     * from a given PDPage.
+     * Finds all case-insensitive occurrences of {@code query} in this page's extracted text lines
+     * and returns their normalized bounding rectangles.
      */
-    public static PdfPageContent extract(PDDocument doc, int pageIndex,
-                                         List<PdfSignatureInfo> signatures,
-                                         List<PdfAnnotation> annotations) {
-        if (doc == null || pageIndex < 0 || pageIndex >= doc.getNumberOfPages()) {
-            return new PdfPageContent(pageIndex, 1.0, 1.0, Collections.emptyList(), Collections.emptyList());
+    public List<SearchMatch> findMatches(String query) {
+        if (query == null || query.isBlank() || textLines.isEmpty()) {
+            return Collections.emptyList();
+        }
+        String needle = query.toLowerCase(Locale.ROOT);
+        int needleLen = needle.length();
+
+        StringBuilder pageText = new StringBuilder();
+        List<int[]> charRefs = new ArrayList<>(); // [lineIndex, charIndexInLine]
+
+        for (int lineIdx = 0; lineIdx < textLines.size(); lineIdx++) {
+            TextLine line = textLines.get(lineIdx);
+            if (pageText.length() > 0 && !Character.isWhitespace(pageText.charAt(pageText.length() - 1))) {
+                pageText.append(' ');
+                charRefs.add(new int[]{ -1, -1 });
+            }
+            if (!line.charBoxes.isEmpty()) {
+                for (int c = 0; c < line.charBoxes.size(); c++) {
+                    pageText.append(Character.toLowerCase(line.charBoxes.get(c).character));
+                    charRefs.add(new int[]{ lineIdx, c });
+                }
+            } else if (line.text != null && !line.text.isEmpty()) {
+                for (int c = 0; c < line.text.length(); c++) {
+                    pageText.append(Character.toLowerCase(line.text.charAt(c)));
+                    charRefs.add(new int[]{ lineIdx, c });
+                }
+            }
         }
 
+        String haystack = pageText.toString();
+        List<SearchMatch> matches = new ArrayList<>();
+        int idx = 0;
+        while ((idx = haystack.indexOf(needle, idx)) != -1) {
+            Map<Integer, double[]> lineSpans = new LinkedHashMap<>();
+            for (int k = idx; k < idx + needleLen; k++) {
+                int[] ref = charRefs.get(k);
+                int lineIdx = ref[0];
+                int charIdx = ref[1];
+                if (lineIdx < 0) continue;
+
+                TextLine line = textLines.get(lineIdx);
+                double charLeft;
+                double charRight;
+                if (!line.charBoxes.isEmpty()) {
+                    CharBox cb = line.charBoxes.get(charIdx);
+                    charLeft = cb.normX;
+                    charRight = cb.normX + cb.normW;
+                } else {
+                    int len = Math.max(1, line.text.length());
+                    charLeft = line.normX + line.normW * ((double) charIdx / len);
+                    charRight = line.normX + line.normW * ((double) (charIdx + 1) / len);
+                }
+
+                double[] span = lineSpans.get(lineIdx);
+                if (span == null) {
+                    lineSpans.put(lineIdx, new double[]{ Math.min(charLeft, charRight), Math.max(charLeft, charRight) });
+                } else {
+                    span[0] = Math.min(span[0], Math.min(charLeft, charRight));
+                    span[1] = Math.max(span[1], Math.max(charLeft, charRight));
+                }
+            }
+
+            List<double[]> rects = new ArrayList<>(lineSpans.size());
+            for (Map.Entry<Integer, double[]> entry : lineSpans.entrySet()) {
+                TextLine line = textLines.get(entry.getKey());
+                double minX = entry.getValue()[0];
+                double maxX = entry.getValue()[1];
+                double w = Math.max(0.0, maxX - minX);
+                if (w > 0.0) {
+                    rects.add(new double[]{ minX, line.normY, w, line.normH });
+                }
+            }
+            if (!rects.isEmpty()) {
+                matches.add(new SearchMatch(pageIndex, rects));
+            }
+            idx += needleLen;
+        }
+        return matches;
+    }
+
+    /**
+     * Extracts text lines for a single page and returns all case-insensitive search matches
+     * with their normalized bounding rectangles.
+     */
+    public static List<SearchMatch> findMatches(PDDocument doc, int pageIndex, String query) {
+        if (doc == null || query == null || query.isBlank()
+                || pageIndex < 0 || pageIndex >= doc.getNumberOfPages()) {
+            return Collections.emptyList();
+        }
         PDPage page = doc.getPage(pageIndex);
         PDRectangle mediaBox = page.getMediaBox();
         if (mediaBox == null) mediaBox = PDRectangle.A4;
         double pageW = mediaBox.getWidth();
         double pageH = mediaBox.getHeight();
+        List<TextLine> lines = extractTextLines(doc, pageIndex, pageW, pageH);
+        return new PdfPageContent(pageIndex, pageW, pageH, lines, Collections.emptyList()).findMatches(query);
+    }
 
+    private static List<TextLine> extractTextLines(PDDocument doc, int pageIndex, double pageW, double pageH) {
         List<TextLine> lines = new ArrayList<>();
-        List<PageObject> objects = new ArrayList<>();
-
-        // 1. Extract Text Lines and Words using PDFTextStripper
         try {
             PDFTextStripper stripper = new PDFTextStripper() {
                 @Override
@@ -419,6 +518,28 @@ public class PdfPageContent {
 
         // Sort lines top-down, left-to-right
         lines.sort(Comparator.comparingDouble((TextLine l) -> l.normY).thenComparingDouble(l -> l.normX));
+        return lines;
+    }
+
+    /**
+     * Extracts text lines, character bounds, and page objects (images, signatures, annotations)
+     * from a given PDPage.
+     */
+    public static PdfPageContent extract(PDDocument doc, int pageIndex,
+                                         List<PdfSignatureInfo> signatures,
+                                         List<PdfAnnotation> annotations) {
+        if (doc == null || pageIndex < 0 || pageIndex >= doc.getNumberOfPages()) {
+            return new PdfPageContent(pageIndex, 1.0, 1.0, Collections.emptyList(), Collections.emptyList());
+        }
+
+        PDPage page = doc.getPage(pageIndex);
+        PDRectangle mediaBox = page.getMediaBox();
+        if (mediaBox == null) mediaBox = PDRectangle.A4;
+        double pageW = mediaBox.getWidth();
+        double pageH = mediaBox.getHeight();
+
+        List<TextLine> lines = extractTextLines(doc, pageIndex, pageW, pageH);
+        List<PageObject> objects = new ArrayList<>();
 
         // 2. Extract Images and Vector Shapes using PDFGraphicsStreamEngine
         try {

@@ -46,6 +46,7 @@ public class PdfPageView extends StackPane {
     private final Label loadingLabel;
     private final List<PdfAnnotation> annotations = new ArrayList<>();
     private final List<double[]> searchHighlights = new ArrayList<>(); // [x, y, w, h] in relative ratios
+    private final List<double[]> activeSearchHighlights = new ArrayList<>(); // currently selected match
 
     // Digital signature overlay state
     private final List<PdfSignatureInfo> pageSignatures = new ArrayList<>();
@@ -352,7 +353,6 @@ public class PdfPageView extends StackPane {
                 overlayCanvas = null;
             }
 
-            searchHighlights.clear();
             pageSignatures.clear();
             pageContent = null;
             selectedObject = null;
@@ -431,9 +431,25 @@ public class PdfPageView extends StackPane {
     }
 
     public void setSearchHighlights(List<double[]> highlights) {
+        setSearchHighlights(highlights, null);
+    }
+
+    public void setSearchHighlights(List<double[]> allHighlights, List<double[]> activeHighlights) {
         searchHighlights.clear();
-        if (highlights != null) {
-            searchHighlights.addAll(highlights);
+        if (allHighlights != null) {
+            searchHighlights.addAll(allHighlights);
+        }
+        activeSearchHighlights.clear();
+        if (activeHighlights != null) {
+            activeSearchHighlights.addAll(activeHighlights);
+        }
+        redrawOverlay();
+    }
+
+    public void setActiveSearchHighlights(List<double[]> activeHighlights) {
+        activeSearchHighlights.clear();
+        if (activeHighlights != null) {
+            activeSearchHighlights.addAll(activeHighlights);
         }
         redrawOverlay();
     }
@@ -507,13 +523,26 @@ public class PdfPageView extends StackPane {
 
         gc.clearRect(0, 0, pageW, pageH);
 
-        // 1. Draw search highlights
-        gc.setFill(Color.rgb(255, 235, 59, 0.45));
-        for (double[] rect : searchHighlights) {
-            if (rect.length >= 4) {
+        // 1. Draw search highlights (all matches in soft yellow, active match in vivid orange)
+        for (double[] rawRect : searchHighlights) {
+            if (rawRect.length >= 4) {
+                double[] rect = PdfSignatureVerifier.rotateNormRect(
+                        rawRect[0], rawRect[1], rawRect[2], rawRect[3], viewRotation);
+                gc.setFill(Color.rgb(255, 235, 59, 0.40));
                 gc.fillRect(rect[0] * pageW, rect[1] * pageH, rect[2] * pageW, rect[3] * pageH);
-                gc.setStroke(Color.ORANGE);
-                gc.setLineWidth(1.5);
+                gc.setStroke(Color.rgb(245, 158, 11, 0.75));
+                gc.setLineWidth(1.0);
+                gc.strokeRect(rect[0] * pageW, rect[1] * pageH, rect[2] * pageW, rect[3] * pageH);
+            }
+        }
+        for (double[] rawRect : activeSearchHighlights) {
+            if (rawRect.length >= 4) {
+                double[] rect = PdfSignatureVerifier.rotateNormRect(
+                        rawRect[0], rawRect[1], rawRect[2], rawRect[3], viewRotation);
+                gc.setFill(Color.rgb(255, 145, 0, 0.55));
+                gc.fillRect(rect[0] * pageW, rect[1] * pageH, rect[2] * pageW, rect[3] * pageH);
+                gc.setStroke(Color.rgb(217, 119, 6));
+                gc.setLineWidth(2.0);
                 gc.strokeRect(rect[0] * pageW, rect[1] * pageH, rect[2] * pageW, rect[3] * pageH);
             }
         }

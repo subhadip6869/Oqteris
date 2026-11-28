@@ -22,6 +22,7 @@ import org.kordamp.ikonli.materialdesign2.*;
 import app.vercel.originsd.oqteris.config.*;
 import app.vercel.originsd.oqteris.core.model.DocumentModel;
 import app.vercel.originsd.oqteris.crypto.signature.PdfSignatureInfo;
+import app.vercel.originsd.oqteris.crypto.signature.PdfSignatureVerifier;
 import app.vercel.originsd.oqteris.pdf.model.PdfAnnotation;
 import app.vercel.originsd.oqteris.pdf.model.PdfBookmarkNode;
 import app.vercel.originsd.oqteris.pdf.model.PdfDocumentModel;
@@ -43,7 +44,9 @@ import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -78,7 +81,9 @@ public class PdfDocumentView extends BorderPane implements DocumentView {
     private final TextField searchField = TextFields.createClearableTextField();
     private final Label searchResultLabel = new Label("");
     private int currentMatchIndex = 0;
-    private final List<SearchResult> searchResults = new ArrayList<>();
+    private int searchGeneration = 0;
+    private String lastSearchQuery = null;
+    private final List<PdfPageContent.SearchMatch> searchResults = new ArrayList<>();
 
     private ViewMode currentViewMode = ViewMode.FIT_WIDTH;
     private CursorMode currentCursorMode = CursorMode.SELECT;
@@ -439,7 +444,12 @@ public class PdfDocumentView extends BorderPane implements DocumentView {
         searchField.setPrefWidth(220);
         searchField.setOnKeyPressed(e -> {
             if (e.getCode() == KeyCode.ENTER) {
-                performSearch(searchField.getText(), true);
+                String q = searchField.getText();
+                if (q != null && q.equals(lastSearchQuery) && !searchResults.isEmpty()) {
+                    navigateSearch(1);
+                } else {
+                    performSearch(q, true);
+                }
             } else if (e.getCode() == KeyCode.ESCAPE) {
                 toggleSearch(false);
             }
@@ -1347,33 +1357,39 @@ public class PdfDocumentView extends BorderPane implements DocumentView {
             return;
         }
 
-        searchResults.clear();
+        clearSearch();
+        final int gen = searchGeneration;
+        lastSearchQuery = query;
+
         AsyncExecutor.execute(
                 () -> {
-                    List<SearchResult> results = new ArrayList<>();
+                    List<PdfPageContent.SearchMatch> results = new ArrayList<>();
                     try {
-                        PDFTextStripper stripper = new PDFTextStripper();
                         for (int p = 0; p < model.getPageCount(); p++) {
-                            stripper.setStartPage(p + 1);
-                            stripper.setEndPage(p + 1);
-                            String text = stripper.getText(model.getPdDocument());
-                            int idx = 0;
-                            while ((idx = text.toLowerCase().indexOf(query.toLowerCase(), idx)) != -1) {
-                                results.add(new SearchResult(p, idx, query.length()));
-                                idx += query.length();
-                            }
+                            results.addAll(PdfPageContent.findMatches(model.getPdDocument(), p, query));
                         }
                     } catch (Exception ignored) {
                     }
                     return results;
                 },
                 results -> {
+                    if (gen != searchGeneration) return;
                     searchResults.addAll(results);
                     if (!results.isEmpty()) {
+                        Map<Integer, List<double[]>> byPage = new HashMap<>();
+                        for (PdfPageContent.SearchMatch match : results) {
+                            byPage.computeIfAbsent(match.pageIndex, k -> new ArrayList<>()).addAll(match.rects);
+                        }
                         currentMatchIndex = 0;
+                        PdfPageContent.SearchMatch first = results.get(0);
+                        for (int p = 0; p < pageViews.size(); p++) {
+                            List<double[]> pageRects = byPage.get(p);
+                            List<double[]> activeRects = (p == first.pageIndex) ? first.rects : null;
+                            pageViews.get(p).setSearchHighlights(pageRects, activeRects);
+                        }
                         searchResultLabel.setText("Match 1 of " + results.size());
                         if (jumpToFirst) {
-                            jumpToPage(results.get(0).pageIndex);
+                            scrollToMatch(first);
                         }
                     } else {
                         searchResultLabel.setText("No matches found");
@@ -1385,28 +1401,53 @@ public class PdfDocumentView extends BorderPane implements DocumentView {
 
     private void navigateSearch(int direction) {
         if (searchResults.isEmpty()) return;
+        int prevPage = searchResults.get(currentMatchIndex).pageIndex;
         currentMatchIndex = (currentMatchIndex + direction + searchResults.size()) % searchResults.size();
+        PdfPageContent.SearchMatch current = searchResults.get(currentMatchIndex);
         searchResultLabel.setText("Match " + (currentMatchIndex + 1) + " of " + searchResults.size());
-        jumpToPage(searchResults.get(currentMatchIndex).pageIndex);
+
+        if (prevPage != current.pageIndex && prevPage >= 0 && prevPage < pageViews.size()) {
+            pageViews.get(prevPage).setActiveSearchHighlights(null);
+        }
+        if (current.pageIndex >= 0 && current.pageIndex < pageViews.size()) {
+            pageViews.get(current.pageIndex).setActiveSearchHighlights(current.rects);
+        }
+        scrollToMatch(current);
     }
 
-    private void clearSearch() {
-        searchResults.clear();
-        searchResultLabel.setText("");
-        for (PdfPageView pv : pageViews) {
-            pv.setSearchHighlights(null);
+    private void scrollToMatch(PdfPageContent.SearchMatch match) {
+        jumpToPage(match.pageIndex);
+        if (match.rects.isEmpty() || match.pageIndex < 0 || match.pageIndex >= pageViews.size()) {
+            return;
+        }
+        PdfPageView target = pageViews.get(match.pageIndex);
+        double[] rawRect = match.rects.get(0);
+        double[] rect = PdfSignatureVerifier.rotateNormRect(
+                rawRect[0], rawRect[1], rawRect[2], rawRect[3], userRotation);
+        double matchNormY = rect[1] + rect[3] / 2.0;
+
+        double viewportH = scrollPane.getViewportBounds().getHeight();
+        double totalH = pagesContainer.getBoundsInLocal().getHeight();
+        double maxScrollY = totalH - viewportH;
+        if (maxScrollY > 0 && viewportH > 0) {
+            double pageTop = singlePageView ? 0.0 : target.getBoundsInParent().getMinY();
+            double pageH = target.getBoundsInParent().getHeight();
+            if (pageH <= 0) pageH = target.getPrefHeight();
+            double targetY = pageTop + matchNormY * pageH - viewportH * 0.4;
+            scrollPane.setVvalue(Math.max(0.0, Math.min(1.0, targetY / maxScrollY)));
+            if (!singlePageView) {
+                updateVisiblePages();
+            }
         }
     }
 
-    private static class SearchResult {
-        final int pageIndex;
-        final int charIndex;
-        final int length;
-
-        SearchResult(int pageIndex, int charIndex, int length) {
-            this.pageIndex = pageIndex;
-            this.charIndex = charIndex;
-            this.length = length;
+    private void clearSearch() {
+        searchGeneration++;
+        lastSearchQuery = null;
+        searchResults.clear();
+        searchResultLabel.setText("");
+        for (PdfPageView pv : pageViews) {
+            pv.setSearchHighlights(null, null);
         }
     }
 

@@ -151,4 +151,49 @@ public class TextExtractionTest {
             assertNull(hitObj, "Signatures must NEVER be returned by hitTestObject (must not be selected as objects)");
         }
     }
+
+    @Test
+    public void testFindMatchesBoundingBoxes() throws IOException {
+        try (PDDocument doc = new PDDocument()) {
+            PDPage page = new PDPage(PDRectangle.A4);
+            doc.addPage(page);
+
+            try (PDPageContentStream cs = new PDPageContentStream(doc, page)) {
+                cs.beginText();
+                cs.setFont(new PDType1Font(Standard14Fonts.FontName.HELVETICA), 12);
+                cs.newLineAtOffset(50, 750);
+                cs.showText("Hello world and hello again");
+                cs.newLineAtOffset(0, -20);
+                cs.showText("another HELLO line");
+                cs.endText();
+            }
+
+            List<PdfPageContent.SearchMatch> matches = PdfPageContent.findMatches(doc, 0, "hello");
+            assertEquals(3, matches.size(), "Should find 3 case-insensitive matches for 'hello'");
+
+            for (PdfPageContent.SearchMatch match : matches) {
+                assertEquals(0, match.pageIndex);
+                assertEquals(1, match.rects.size());
+                double[] r = match.rects.get(0);
+                assertTrue(r[0] >= 0.0 && r[0] < 1.0, "normX should be in [0, 1)");
+                assertTrue(r[1] >= 0.0 && r[1] < 1.0, "normY should be in [0, 1)");
+                assertTrue(r[2] > 0.0 && r[2] < 1.0, "normW should be positive");
+                assertTrue(r[3] > 0.0 && r[3] < 1.0, "normH should be positive");
+            }
+
+            // First two matches are on the first line (same Y, increasing X)
+            double[] first = matches.get(0).rects.get(0);
+            double[] second = matches.get(1).rects.get(0);
+            assertTrue(second[0] > first[0], "Second match on line should be to the right of first match");
+
+            // Third match is on the second line (larger normY)
+            double[] third = matches.get(2).rects.get(0);
+            assertTrue(third[1] > first[1], "Third match on next line should have larger normY");
+
+            // Cross-line phrase match
+            List<PdfPageContent.SearchMatch> crossLine = PdfPageContent.findMatches(doc, 0, "again another");
+            assertEquals(1, crossLine.size(), "Should match phrase spanning across line break");
+            assertEquals(2, crossLine.get(0).rects.size(), "Cross-line match should produce 2 line rects");
+        }
+    }
 }
