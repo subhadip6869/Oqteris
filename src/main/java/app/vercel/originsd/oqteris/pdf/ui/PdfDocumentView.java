@@ -7,8 +7,11 @@ import javafx.scene.Node;
 import javafx.scene.control.*;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
+import javafx.scene.input.ClipboardContent;
+import javafx.scene.input.Dragboard;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.ScrollEvent;
+import javafx.scene.input.TransferMode;
 import javafx.scene.input.ZoomEvent;
 import javafx.scene.layout.*;
 import javafx.stage.Stage;
@@ -95,6 +98,11 @@ public class PdfDocumentView extends BorderPane implements DocumentView {
     private boolean singlePageView = false;
     private boolean handToolActive = false;
     private double lastDragX, lastDragY;
+
+    // Shared in-memory page clipboard for copy/cut/paste page operations
+    private static byte[] pageClipboardBytes = null;
+    private static final javafx.beans.property.BooleanProperty hasPageClipboard =
+            new javafx.beans.property.SimpleBooleanProperty(false);
 
     // Background thumbnail & progressive rendering state
     private ScrollPane thumbScroll;
@@ -659,6 +667,57 @@ public class PdfDocumentView extends BorderPane implements DocumentView {
         box.getChildren().addAll(iv, lbl);
         box.setOnMouseClicked(e -> jumpToPage(index));
 
+        // Drag-and-drop page reordering in the thumbnails sidebar
+        box.setOnDragDetected(e -> {
+            if (model.getPageCount() <= 1) return;
+            Dragboard db = box.startDragAndDrop(TransferMode.MOVE);
+            ClipboardContent cc = new ClipboardContent();
+            cc.putString("oqteris-page:" + index);
+            db.setContent(cc);
+            db.setDragView(box.snapshot(null, null));
+            e.consume();
+        });
+        box.setOnDragOver(e -> {
+            Dragboard db = e.getDragboard();
+            if (db.hasString() && db.getString().startsWith("oqteris-page:")) {
+                int src = Integer.parseInt(db.getString().substring("oqteris-page:".length()));
+                if (src != index) {
+                    e.acceptTransferModes(TransferMode.MOVE);
+                    boolean before = e.getY() < box.getHeight() / 2.0;
+                    box.setStyle(before
+                            ? "-fx-border-color: #2563eb transparent transparent transparent; -fx-border-width: 3 0 0 0;"
+                            : "-fx-border-color: transparent transparent #2563eb transparent; -fx-border-width: 0 0 3 0;");
+                }
+            }
+            e.consume();
+        });
+        box.setOnDragExited(e -> {
+            box.setStyle("");
+            e.consume();
+        });
+        box.setOnDragDropped(e -> {
+            box.setStyle("");
+            Dragboard db = e.getDragboard();
+            boolean success = false;
+            if (db.hasString() && db.getString().startsWith("oqteris-page:")) {
+                try {
+                    int src = Integer.parseInt(db.getString().substring("oqteris-page:".length()));
+                    boolean before = e.getY() < box.getHeight() / 2.0;
+                    int target = (src < index) ? (before ? index - 1 : index) : (before ? index : index + 1);
+                    target = Math.max(0, Math.min(model.getPageCount() - 1, target));
+                    if (src != target) {
+                        model.movePage(src, target);
+                        reloadAfterPageArrangement(target);
+                    }
+                    success = true;
+                } catch (Exception ex) {
+                    showPageArrangementError("Failed to move page", ex);
+                }
+            }
+            e.setDropCompleted(success);
+            e.consume();
+        });
+
         return box;
     }
 
@@ -1005,16 +1064,361 @@ public class PdfDocumentView extends BorderPane implements DocumentView {
         Optional<ButtonType> res = confirm.showAndWait();
         if (res.isPresent() && res.get() == ButtonType.YES) {
             try {
-                model.getPdDocument().removePage(currentPage);
-                model.setModified(true);
-                int newTarget = Math.max(0, currentPage - 1);
-                loadPages();
-                jumpToPage(newTarget);
+                model.removePage(currentPage);
+                int newTarget = Math.max(0, Math.min(model.getPageCount() - 1, currentPage - 1));
+                reloadAfterPageArrangement(newTarget);
             } catch (Exception ex) {
-                Alert err = new Alert(Alert.AlertType.ERROR, "Failed to delete page: " + ex.getMessage(), ButtonType.OK);
-                err.showAndWait();
+                showPageArrangementError("Failed to delete page", ex);
             }
         }
+    }
+
+    public static javafx.beans.property.ReadOnlyBooleanProperty hasPageClipboardProperty() {
+        return hasPageClipboard;
+    }
+
+    public void copyCurrentPage() {
+        try {
+            pageClipboardBytes = model.exportPageToBytes(currentPage);
+            hasPageClipboard.set(pageClipboardBytes != null && pageClipboardBytes.length > 0);
+            statusPageLabel.setText("Copied page " + (currentPage + 1) + " of " + model.getPageCount());
+        } catch (Exception ex) {
+            showPageArrangementError("Failed to copy page", ex);
+        }
+    }
+
+    public void cutCurrentPage() {
+        if (model.getPageCount() <= 1) {
+            Alert alert = new Alert(Alert.AlertType.WARNING,
+                    "Cannot cut the only remaining page in the document.", ButtonType.OK);
+            if (getScene() != null && getScene().getWindow() != null) alert.initOwner(getScene().getWindow());
+            alert.showAndWait();
+            return;
+        }
+        try {
+            pageClipboardBytes = model.exportPageToBytes(currentPage);
+            hasPageClipboard.set(pageClipboardBytes != null && pageClipboardBytes.length > 0);
+            model.removePage(currentPage);
+            int targetPage = Math.max(0, Math.min(model.getPageCount() - 1, currentPage));
+            reloadAfterPageArrangement(targetPage);
+        } catch (Exception ex) {
+            showPageArrangementError("Failed to cut page", ex);
+        }
+    }
+
+    public void pastePage() {
+        pastePageAt(currentPage + 1);
+    }
+
+    public void pastePageAt(int insertIndex) {
+        if (pageClipboardBytes == null || pageClipboardBytes.length == 0) {
+            Alert alert = new Alert(Alert.AlertType.INFORMATION,
+                    "No page is currently in the page clipboard. Use Copy Page or Cut Page first.", ButtonType.OK);
+            if (getScene() != null && getScene().getWindow() != null) alert.initOwner(getScene().getWindow());
+            alert.showAndWait();
+            return;
+        }
+        try {
+            int clamped = Math.max(0, Math.min(model.getPageCount(), insertIndex));
+            int inserted = model.pastePageFromBytes(pageClipboardBytes, clamped);
+            if (inserted > 0) {
+                reloadAfterPageArrangement(clamped);
+            }
+        } catch (Exception ex) {
+            showPageArrangementError("Failed to paste page", ex);
+        }
+    }
+
+    public void moveCurrentPageUp() {
+        if (currentPage <= 0) return;
+        try {
+            int target = currentPage - 1;
+            model.movePage(currentPage, target);
+            reloadAfterPageArrangement(target);
+        } catch (Exception ex) {
+            showPageArrangementError("Failed to move page up", ex);
+        }
+    }
+
+    public void moveCurrentPageDown() {
+        if (currentPage >= model.getPageCount() - 1) return;
+        try {
+            int target = currentPage + 1;
+            model.movePage(currentPage, target);
+            reloadAfterPageArrangement(target);
+        } catch (Exception ex) {
+            showPageArrangementError("Failed to move page down", ex);
+        }
+    }
+
+    public void addBlankPage() {
+        addBlankPageAt(currentPage + 1);
+    }
+
+    public void addBlankPageAt(int insertIndex) {
+        try {
+            int clamped = Math.max(0, Math.min(model.getPageCount(), insertIndex));
+            org.apache.pdfbox.pdmodel.PDPage ref = model.getPage(currentPage);
+            PDRectangle size = (ref != null && ref.getMediaBox() != null) ? ref.getMediaBox() : PDRectangle.A4;
+            model.addBlankPage(clamped, size);
+            reloadAfterPageArrangement(clamped);
+        } catch (Exception ex) {
+            showPageArrangementError("Failed to add blank page", ex);
+        }
+    }
+
+    public void insertPagesFromPdf() {
+        javafx.stage.FileChooser fc = new javafx.stage.FileChooser();
+        fc.setTitle("Insert Pages from PDF");
+        fc.getExtensionFilters().add(new javafx.stage.FileChooser.ExtensionFilter("PDF Files (*.pdf)", "*.pdf"));
+        if (model.getFile() != null && model.getFile().getParentFile() != null
+                && model.getFile().getParentFile().exists()) {
+            fc.setInitialDirectory(model.getFile().getParentFile());
+        }
+        javafx.stage.Window owner = getScene() != null ? getScene().getWindow() : null;
+        File chosen = fc.showOpenDialog(owner);
+        if (chosen == null) return;
+
+        try {
+            int insertIndex = Math.min(model.getPageCount(), currentPage + 1);
+            int inserted = model.insertPagesFromPdf(chosen, insertIndex);
+            if (inserted > 0) {
+                reloadAfterPageArrangement(insertIndex);
+            }
+        } catch (Exception ex) {
+            showPageArrangementError("Failed to insert pages from PDF", ex);
+        }
+    }
+
+    public void showRearrangePagesDialog() {
+        int count = model.getPageCount();
+        if (count <= 1) {
+            Alert alert = new Alert(Alert.AlertType.INFORMATION,
+                    "Document has only 1 page. Add or paste more pages to rearrange.", ButtonType.OK);
+            if (getScene() != null && getScene().getWindow() != null) alert.initOwner(getScene().getWindow());
+            alert.showAndWait();
+            return;
+        }
+
+        Dialog<List<Integer>> dialog = new Dialog<>();
+        dialog.setTitle("Rearrange Pages");
+        dialog.setHeaderText("Drag and drop thumbnails to reorder pages in \"" + model.getTitle() + "\"");
+        dialog.setResizable(true);
+        if (getScene() != null && getScene().getWindow() != null) {
+            dialog.initOwner(getScene().getWindow());
+        }
+
+        ButtonType applyType = new ButtonType("Apply", ButtonBar.ButtonData.OK_DONE);
+        dialog.getDialogPane().getButtonTypes().addAll(applyType, ButtonType.CANCEL);
+
+        FlowPane grid = new FlowPane(12, 12);
+        grid.setPadding(new Insets(12));
+        grid.setPrefWrapLength(560);
+
+        List<VBox> cards = new ArrayList<>(count);
+        final int[] selectedPos = { Math.max(0, Math.min(count - 1, currentPage)) };
+        final boolean[] dialogClosed = { false };
+        dialog.setOnHidden(e -> dialogClosed[0] = true);
+
+        Runnable refreshCardStyles = () -> {
+            for (int idx = 0; idx < cards.size(); idx++) {
+                VBox card = cards.get(idx);
+                if (idx == selectedPos[0]) {
+                    card.setStyle("-fx-background-color: rgba(37, 99, 235, 0.12); -fx-border-color: #2563eb; -fx-border-width: 2; -fx-border-radius: 6; -fx-background-radius: 6;");
+                } else {
+                    card.setStyle("-fx-background-color: rgba(148, 163, 184, 0.08); -fx-border-color: rgba(148, 163, 184, 0.35); -fx-border-width: 1; -fx-border-radius: 6; -fx-background-radius: 6;");
+                }
+            }
+        };
+
+        Runnable rebuildGrid = () -> {
+            grid.getChildren().setAll(cards);
+            refreshCardStyles.run();
+        };
+
+        for (int i = 0; i < count; i++) {
+            final int origIdx = i;
+            VBox card = new VBox(6);
+            card.setAlignment(Pos.CENTER);
+            card.setPadding(new Insets(8));
+            card.setPrefSize(116, 158);
+            card.setCursor(javafx.scene.Cursor.HAND);
+            card.setUserData(origIdx);
+
+            ImageView iv = new ImageView();
+            iv.setFitWidth(94);
+            iv.setFitHeight(120);
+            iv.setPreserveRatio(true);
+            if (origIdx < thumbnailImageViews.size() && thumbnailImageViews.get(origIdx).getImage() != null) {
+                iv.setImage(thumbnailImageViews.get(origIdx).getImage());
+            } else {
+                AsyncExecutor.execute(
+                        () -> dialogClosed[0] ? null : renderer.renderThumbnail(origIdx),
+                        img -> {
+                            if (img != null && !dialogClosed[0]) {
+                                iv.setImage(img);
+                            }
+                        },
+                        null
+                );
+            }
+
+            Label pageLbl = new Label("Page " + (origIdx + 1));
+            pageLbl.setStyle("-fx-font-size: 11px; -fx-font-weight: 600;");
+            card.getChildren().addAll(iv, pageLbl);
+
+            card.setOnMouseClicked(e -> {
+                selectedPos[0] = cards.indexOf(card);
+                refreshCardStyles.run();
+            });
+
+            card.setOnDragDetected(e -> {
+                int pos = cards.indexOf(card);
+                selectedPos[0] = pos;
+                refreshCardStyles.run();
+                Dragboard db = card.startDragAndDrop(TransferMode.MOVE);
+                ClipboardContent cc = new ClipboardContent();
+                cc.putString("rearrange-pos:" + pos);
+                db.setContent(cc);
+                db.setDragView(card.snapshot(null, null));
+                e.consume();
+            });
+
+            card.setOnDragOver(e -> {
+                Dragboard db = e.getDragboard();
+                if (db.hasString() && db.getString().startsWith("rearrange-pos:")) {
+                    int srcPos = Integer.parseInt(db.getString().substring("rearrange-pos:".length()));
+                    int curPos = cards.indexOf(card);
+                    if (srcPos != curPos) {
+                        e.acceptTransferModes(TransferMode.MOVE);
+                        boolean before = e.getX() < card.getWidth() / 2.0;
+                        card.setStyle(before
+                                ? "-fx-background-color: rgba(37, 99, 235, 0.08); -fx-border-color: #cbd5e1 #cbd5e1 #cbd5e1 #2563eb; -fx-border-width: 1 1 1 4; -fx-border-radius: 6; -fx-background-radius: 6;"
+                                : "-fx-background-color: rgba(37, 99, 235, 0.08); -fx-border-color: #cbd5e1 #2563eb #cbd5e1 #cbd5e1; -fx-border-width: 1 4 1 1; -fx-border-radius: 6; -fx-background-radius: 6;");
+                    }
+                }
+                e.consume();
+            });
+
+            card.setOnDragExited(e -> {
+                refreshCardStyles.run();
+                e.consume();
+            });
+
+            card.setOnDragDropped(e -> {
+                Dragboard db = e.getDragboard();
+                boolean success = false;
+                if (db.hasString() && db.getString().startsWith("rearrange-pos:")) {
+                    int srcPos = Integer.parseInt(db.getString().substring("rearrange-pos:".length()));
+                    int curPos = cards.indexOf(card);
+                    boolean before = e.getX() < card.getWidth() / 2.0;
+                    int targetPos = (srcPos < curPos) ? (before ? curPos - 1 : curPos) : (before ? curPos : curPos + 1);
+                    targetPos = Math.max(0, Math.min(cards.size() - 1, targetPos));
+                    if (srcPos >= 0 && srcPos < cards.size() && srcPos != targetPos) {
+                        VBox moved = cards.remove(srcPos);
+                        cards.add(targetPos, moved);
+                        selectedPos[0] = targetPos;
+                        rebuildGrid.run();
+                    }
+                    success = true;
+                }
+                refreshCardStyles.run();
+                e.setDropCompleted(success);
+                e.consume();
+            });
+
+            cards.add(card);
+        }
+
+        rebuildGrid.run();
+
+        ScrollPane scroll = new ScrollPane(grid);
+        scroll.setFitToWidth(true);
+        scroll.setPrefSize(580, 420);
+
+        Button moveFirstBtn = new Button("Move to First");
+        Button moveLeftBtn = new Button("Move Earlier");
+        Button moveRightBtn = new Button("Move Later");
+        Button moveLastBtn = new Button("Move to Last");
+
+        moveFirstBtn.setOnAction(e -> {
+            int pos = selectedPos[0];
+            if (pos > 0) {
+                VBox moved = cards.remove(pos);
+                cards.add(0, moved);
+                selectedPos[0] = 0;
+                rebuildGrid.run();
+            }
+        });
+        moveLeftBtn.setOnAction(e -> {
+            int pos = selectedPos[0];
+            if (pos > 0) {
+                VBox moved = cards.remove(pos);
+                cards.add(pos - 1, moved);
+                selectedPos[0] = pos - 1;
+                rebuildGrid.run();
+            }
+        });
+        moveRightBtn.setOnAction(e -> {
+            int pos = selectedPos[0];
+            if (pos >= 0 && pos < cards.size() - 1) {
+                VBox moved = cards.remove(pos);
+                cards.add(pos + 1, moved);
+                selectedPos[0] = pos + 1;
+                rebuildGrid.run();
+            }
+        });
+        moveLastBtn.setOnAction(e -> {
+            int pos = selectedPos[0];
+            if (pos >= 0 && pos < cards.size() - 1) {
+                VBox moved = cards.remove(pos);
+                cards.add(moved);
+                selectedPos[0] = cards.size() - 1;
+                rebuildGrid.run();
+            }
+        });
+
+        HBox controls = new HBox(8, moveFirstBtn, moveLeftBtn, moveRightBtn, moveLastBtn);
+        controls.setAlignment(Pos.CENTER_LEFT);
+
+        VBox content = new VBox(10, scroll, controls);
+        content.setPadding(new Insets(8));
+        dialog.getDialogPane().setContent(content);
+
+        dialog.setResultConverter(bt -> {
+            if (bt == applyType) {
+                List<Integer> order = new ArrayList<>(cards.size());
+                for (VBox c : cards) {
+                    order.add((Integer) c.getUserData());
+                }
+                return order;
+            }
+            return null;
+        });
+
+        Optional<List<Integer>> result = dialog.showAndWait();
+        result.ifPresent(newOrder -> {
+            try {
+                int selFinal = Math.max(0, Math.min(newOrder.size() - 1, selectedPos[0]));
+                model.rearrangePages(newOrder);
+                reloadAfterPageArrangement(selFinal);
+            } catch (Exception ex) {
+                showPageArrangementError("Failed to rearrange pages", ex);
+            }
+        });
+    }
+
+    private void reloadAfterPageArrangement(int targetPageIndex) {
+        clearSearch();
+        loadPages();
+        int clamped = Math.max(0, Math.min(model.getPageCount() - 1, targetPageIndex));
+        jumpToPage(clamped);
+    }
+
+    private void showPageArrangementError(String title, Exception ex) {
+        Alert err = new Alert(Alert.AlertType.ERROR, title + ": " + ex.getMessage(), ButtonType.OK);
+        if (getScene() != null && getScene().getWindow() != null) err.initOwner(getScene().getWindow());
+        err.showAndWait();
     }
 
     public void setSinglePageView(boolean single) {

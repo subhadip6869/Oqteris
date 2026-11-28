@@ -14,7 +14,7 @@ public class PdfAnnotation {
     }
 
     private final Type type;
-    private final int pageIndex;
+    private int pageIndex;
     private double x;
     private double y;
     private double width;
@@ -39,6 +39,10 @@ public class PdfAnnotation {
 
     public int getPageIndex() {
         return pageIndex;
+    }
+
+    public void setPageIndex(int pageIndex) {
+        this.pageIndex = pageIndex;
     }
 
     public double getX() {

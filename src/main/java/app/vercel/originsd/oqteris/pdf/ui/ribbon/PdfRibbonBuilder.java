@@ -458,7 +458,60 @@ public class PdfRibbonBuilder {
         );
         RibbonGroup selectGroup = RibbonControlFactory.createGroup("Selection", selectBtn, copyBtn, selectAllBtn);
 
-        // 2. Content Tools Group
+        // 4. Page Arrangement Group (Copy/Cut/Paste/Rearrange/Add Pages)
+        Button copyPageBtn = RibbonControlFactory.createLargeButton(
+                "Copy\nPage", MaterialDesignC.CONTENT_COPY,
+                "Copy current page to the page clipboard",
+                e -> view.copyCurrentPage()
+        );
+        Button cutPageBtn = RibbonControlFactory.createLargeButton(
+                "Cut\nPage", MaterialDesignC.CONTENT_CUT,
+                "Cut current page to the page clipboard",
+                e -> view.cutCurrentPage()
+        );
+        SplitMenuButton pastePageBtn = RibbonControlFactory.createSplitMenuButton(
+                "Paste\nPage", MaterialDesignC.CONTENT_PASTE,
+                "Paste copied or cut page after the current page",
+                e -> view.pastePage(),
+                true,
+                createMenuItem("Paste After Current Page", MaterialDesignC.CONTENT_PASTE, e -> view.pastePage()),
+                createMenuItem("Paste Before Current Page", MaterialDesignC.CONTENT_PASTE, e -> view.pastePageAt(view.getCurrentPage()))
+        );
+        pastePageBtn.disableProperty().bind(PdfDocumentView.hasPageClipboardProperty().not());
+
+        Button moveUpBtn = RibbonControlFactory.createSmallButton(
+                "Move Up", MaterialDesignA.ARROW_UP,
+                "Move current page one position earlier",
+                e -> view.moveCurrentPageUp()
+        );
+        Button moveDownBtn = RibbonControlFactory.createSmallButton(
+                "Move Down", MaterialDesignA.ARROW_DOWN,
+                "Move current page one position later",
+                e -> view.moveCurrentPageDown()
+        );
+        Column moveCol = RibbonControlFactory.createColumn(moveUpBtn, moveDownBtn);
+
+        Button rearrangeBtn = RibbonControlFactory.createLargeButton(
+                "Rearrange", MaterialDesignS.SORT_VARIANT,
+                "Reorder pages in the document",
+                e -> view.showRearrangePagesDialog()
+        );
+
+        SplitMenuButton addPageBtn = RibbonControlFactory.createSplitMenuButton(
+                "Add\nPage", MaterialDesignF.FILE_PLUS_OUTLINE,
+                "Insert a blank page or import pages from another PDF",
+                e -> view.addBlankPage(),
+                true,
+                createMenuItem("Add Blank Page (After Current)", MaterialDesignF.FILE_PLUS_OUTLINE, e -> view.addBlankPage()),
+                createMenuItem("Add Blank Page (Before Current)", MaterialDesignF.FILE_PLUS_OUTLINE, e -> view.addBlankPageAt(view.getCurrentPage())),
+                createMenuItem("Insert Pages from PDF...", MaterialDesignF.FILE_IMPORT_OUTLINE, e -> view.insertPagesFromPdf())
+        );
+
+        RibbonGroup pageArrangementGroup = RibbonControlFactory.createGroup(
+                "Page Arrangement", copyPageBtn, cutPageBtn, pastePageBtn, moveCol, rearrangeBtn, addPageBtn
+        );
+
+        // 5. Content Tools Group
         Button editTextBtn = RibbonControlFactory.createDisabledButton(
                 "Edit Text", MaterialDesignF.FORMAT_TEXT,
                 "Direct content stream text modification requires decompressed editable font streams. Use 'Add Text' or 'Sticky Note' in Comment tab.",
@@ -494,7 +547,7 @@ public class PdfRibbonBuilder {
                 "Content Editing", editTextBtn, editImagesBtn, addTextBtn, addImageBtn, addLinkBtn, propertiesBtn
         );
 
-        tab.getRibbonGroups().addAll(historyGroup, saveGroup, selectGroup, contentGroup);
+        tab.getRibbonGroups().addAll(historyGroup, saveGroup, selectGroup, pageArrangementGroup, contentGroup);
         return tab;
     }
 
