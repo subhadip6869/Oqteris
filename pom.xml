@@ -36,6 +36,7 @@
         <bouncycastle.prov.version>1.86</bouncycastle.prov.version>
         <bouncycastle.pkix.version>1.86</bouncycastle.pkix.version>
         <jackson.version>2.18.2</jackson.version>
+        <tess4j.version>5.13.0</tess4j.version>
         <junit.version>5.11.4</junit.version>
     </properties>
 
@@ -123,6 +124,35 @@
             <groupId>com.pixelduke</groupId>
             <artifactId>fxribbon</artifactId>
             <version>1.2.2</version>
+        </dependency>
+
+        <!-- Tess4J (Bundled Tesseract OCR Engine) -->
+        <dependency>
+            <groupId>net.sourceforge.tess4j</groupId>
+            <artifactId>tess4j</artifactId>
+            <version>${tess4j.version}</version>
+            <exclusions>
+                <exclusion>
+                    <groupId>ch.qos.logback</groupId>
+                    <artifactId>logback-classic</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.slf4j</groupId>
+                    <artifactId>jul-to-slf4j</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.apache.pdfbox</groupId>
+                    <artifactId>pdfbox</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.apache.pdfbox</groupId>
+                    <artifactId>pdfbox-tools</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.apache.pdfbox</groupId>
+                    <artifactId>pdfbox-debugger</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
 
         <!-- Testing -->

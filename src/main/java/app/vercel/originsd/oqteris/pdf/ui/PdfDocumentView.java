@@ -30,6 +30,9 @@ import app.vercel.originsd.oqteris.pdf.model.PdfAnnotation;
 import app.vercel.originsd.oqteris.pdf.model.PdfBookmarkNode;
 import app.vercel.originsd.oqteris.pdf.model.PdfDocumentModel;
 import app.vercel.originsd.oqteris.pdf.model.PdfPageContent;
+import app.vercel.originsd.oqteris.pdf.ocr.OcrOptions;
+import app.vercel.originsd.oqteris.pdf.ocr.PdfOcrService;
+import app.vercel.originsd.oqteris.pdf.ocr.Tess4jOcrEngine;
 import app.vercel.originsd.oqteris.pdf.render.PdfPageRenderer;
 import app.vercel.originsd.oqteris.pdf.render.PdfPageView;
 import app.vercel.originsd.oqteris.pdf.render.SignatureValidityAppearance;
@@ -1419,6 +1422,163 @@ public class PdfDocumentView extends BorderPane implements DocumentView {
         Alert err = new Alert(Alert.AlertType.ERROR, title + ": " + ex.getMessage(), ButtonType.OK);
         if (getScene() != null && getScene().getWindow() != null) err.initOwner(getScene().getWindow());
         err.showAndWait();
+    }
+
+    public void showOcrDialog() {
+        int pageCount = model.getPageCount();
+        if (pageCount <= 0) return;
+
+        if (!model.getSignatures().isEmpty()) {
+            Alert sigWarn = new Alert(Alert.AlertType.CONFIRMATION,
+                    "This document contains digital signatures. Embedding OCR text modifies the PDF " +
+                    "and will invalidate existing signatures. Continue?",
+                    ButtonType.YES, ButtonType.NO);
+            sigWarn.setTitle("Digital Signature Warning");
+            if (getScene() != null && getScene().getWindow() != null) sigWarn.initOwner(getScene().getWindow());
+            Optional<ButtonType> res = sigWarn.showAndWait();
+            if (res.isEmpty() || res.get() != ButtonType.YES) {
+                return;
+            }
+        }
+
+        Dialog<OcrOptions> dialog = new Dialog<>();
+        dialog.setTitle("Recognize Text (OCR)");
+        dialog.setHeaderText("Embed searchable and editable text layer into scanned pages");
+        if (getScene() != null && getScene().getWindow() != null) {
+            dialog.initOwner(getScene().getWindow());
+        }
+
+        ButtonType runType = new ButtonType("Run OCR", ButtonBar.ButtonData.OK_DONE);
+        dialog.getDialogPane().getButtonTypes().addAll(runType, ButtonType.CANCEL);
+
+        ToggleGroup scopeGroup = new ToggleGroup();
+        RadioButton currentPageRb = new RadioButton("Current page (Page " + (currentPage + 1) + ")");
+        currentPageRb.setToggleGroup(scopeGroup);
+        RadioButton allPagesRb = new RadioButton("All pages (1 - " + pageCount + ")");
+        allPagesRb.setToggleGroup(scopeGroup);
+        allPagesRb.setSelected(true);
+        RadioButton rangeRb = new RadioButton("Page range:");
+        rangeRb.setToggleGroup(scopeGroup);
+
+        TextField fromField = new TextField("1");
+        fromField.setPrefWidth(55);
+        TextField toField = new TextField(String.valueOf(pageCount));
+        toField.setPrefWidth(55);
+        fromField.disableProperty().bind(rangeRb.selectedProperty().not());
+        toField.disableProperty().bind(rangeRb.selectedProperty().not());
+        HBox rangeRow = new HBox(8, rangeRb, new Label("From"), fromField, new Label("to"), toField);
+        rangeRow.setAlignment(Pos.CENTER_LEFT);
+
+        ComboBox<String> langCombo = new ComboBox<>();
+        langCombo.getItems().setAll(Tess4jOcrEngine.getAvailableLanguages());
+        langCombo.getSelectionModel().select("eng");
+        if (langCombo.getValue() == null && !langCombo.getItems().isEmpty()) {
+            langCombo.getSelectionModel().selectFirst();
+        }
+        HBox langRow = new HBox(8, new Label("Language:"), langCombo);
+        langRow.setAlignment(Pos.CENTER_LEFT);
+
+        CheckBox skipExistingCb = new CheckBox("Skip pages that already have selectable text");
+        skipExistingCb.setSelected(true);
+
+        VBox content = new VBox(10, currentPageRb, allPagesRb, rangeRow, new Separator(), langRow, skipExistingCb);
+        content.setPadding(new Insets(12));
+        dialog.getDialogPane().setContent(content);
+
+        dialog.setResultConverter(bt -> {
+            if (bt != runType) return null;
+            int start = 0;
+            int end = pageCount - 1;
+            if (currentPageRb.isSelected()) {
+                start = currentPage;
+                end = currentPage;
+            } else if (rangeRb.isSelected()) {
+                try {
+                    start = Math.max(0, Math.min(pageCount - 1, Integer.parseInt(fromField.getText().trim()) - 1));
+                    end = Math.max(start, Math.min(pageCount - 1, Integer.parseInt(toField.getText().trim()) - 1));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+            String lang = langCombo.getValue() != null ? langCombo.getValue() : "eng";
+            return new OcrOptions(lang, 300f, start, end, skipExistingCb.isSelected());
+        });
+
+        Optional<OcrOptions> optResult = dialog.showAndWait();
+        optResult.ifPresent(this::runOcrWithProgress);
+    }
+
+    private void runOcrWithProgress(OcrOptions options) {
+        java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean(false);
+
+        Dialog<Void> progressDialog = new Dialog<>();
+        progressDialog.setTitle("Running OCR...");
+        progressDialog.setHeaderText("Recognizing text and embedding searchable layer");
+        if (getScene() != null && getScene().getWindow() != null) {
+            progressDialog.initOwner(getScene().getWindow());
+        }
+        progressDialog.getDialogPane().getButtonTypes().add(ButtonType.CANCEL);
+
+        ProgressBar progressBar = new ProgressBar(0);
+        progressBar.setPrefWidth(320);
+        Label statusLabel = new Label("Initializing OCR engine...");
+        VBox box = new VBox(10, statusLabel, progressBar);
+        box.setPadding(new Insets(12));
+        progressDialog.getDialogPane().setContent(box);
+
+        javafx.scene.Node cancelBtn = progressDialog.getDialogPane().lookupButton(ButtonType.CANCEL);
+        if (cancelBtn != null) {
+            cancelBtn.addEventFilter(javafx.event.ActionEvent.ACTION, e -> {
+                cancelled.set(true);
+                statusLabel.setText("Cancelling...");
+            });
+        }
+        progressDialog.setOnCloseRequest(e -> cancelled.set(true));
+
+        AsyncExecutor.execute(
+                () -> {
+                    try {
+                        PdfOcrService service = new PdfOcrService();
+                        return service.recognizeAndEmbed(
+                                model.getPdDocument(),
+                                options,
+                                cancelled,
+                                (done, total) -> Platform.runLater(() -> {
+                                    progressBar.setProgress((double) done / Math.max(1, total));
+                                    statusLabel.setText("Processing page " + done + " of " + total + "...");
+                                })
+                        );
+                    } catch (IOException ex) {
+                        throw new java.io.UncheckedIOException(ex);
+                    }
+                },
+                summary -> {
+                    progressDialog.close();
+                    if (summary.processedPages() > 0) {
+                        model.setModified(true);
+                        clearSearch();
+                        for (PdfPageView pv : pageViews) {
+                            pv.setPageContent(null);
+                        }
+                        refreshPageViews();
+                    }
+                    String msg = summary.cancelled()
+                            ? String.format("OCR cancelled. Processed %d page(s), embedded %d word(s).",
+                                    summary.processedPages(), summary.totalWords())
+                            : String.format("OCR completed: embedded %d word(s) across %d page(s)%s.",
+                                    summary.totalWords(),
+                                    summary.processedPages(),
+                                    summary.skippedPages() > 0 ? " (" + summary.skippedPages() + " skipped)" : "");
+                    Alert info = new Alert(Alert.AlertType.INFORMATION, msg, ButtonType.OK);
+                    if (getScene() != null && getScene().getWindow() != null) info.initOwner(getScene().getWindow());
+                    info.showAndWait();
+                },
+                err -> {
+                    progressDialog.close();
+                    showPageArrangementError("OCR failed", err instanceof Exception ex ? ex : new RuntimeException(err));
+                }
+        );
+
+        progressDialog.show();
     }
 
     public void setSinglePageView(boolean single) {

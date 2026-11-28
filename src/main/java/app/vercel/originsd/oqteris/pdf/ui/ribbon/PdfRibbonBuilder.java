@@ -511,7 +511,15 @@ public class PdfRibbonBuilder {
                 "Page Arrangement", copyPageBtn, cutPageBtn, pastePageBtn, moveCol, rearrangeBtn, addPageBtn
         );
 
-        // 5. Content Tools Group
+        // 5. OCR Group
+        Button ocrBtn = RibbonControlFactory.createLargeButton(
+                "Recognize\nText (OCR)", MaterialDesignM.MAGNIFY_SCAN,
+                "Run OCR on scanned pages to embed searchable, selectable, and editable text",
+                e -> view.showOcrDialog()
+        );
+        RibbonGroup ocrGroup = RibbonControlFactory.createGroup("OCR", ocrBtn);
+
+        // 6. Content Tools Group
         Button editTextBtn = RibbonControlFactory.createDisabledButton(
                 "Edit Text", MaterialDesignF.FORMAT_TEXT,
                 "Direct content stream text modification requires decompressed editable font streams. Use 'Add Text' or 'Sticky Note' in Comment tab.",
@@ -547,7 +555,7 @@ public class PdfRibbonBuilder {
                 "Content Editing", editTextBtn, editImagesBtn, addTextBtn, addImageBtn, addLinkBtn, propertiesBtn
         );
 
-        tab.getRibbonGroups().addAll(historyGroup, saveGroup, selectGroup, pageArrangementGroup, contentGroup);
+        tab.getRibbonGroups().addAll(historyGroup, saveGroup, selectGroup, pageArrangementGroup, ocrGroup, contentGroup);
         return tab;
     }
 
