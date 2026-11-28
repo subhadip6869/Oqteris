@@ -32,6 +32,11 @@ jobs:
             sed -i '/WINDOWS-ROOT/d' .mvn/jvm.config || rm -f .mvn/jvm.config
           fi
 
+      - name: Install Tesseract OCR Native Library (Linux)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tesseract-ocr libtesseract-dev libleptonica-dev
+
       - name: Run Maven Tests
         run: xvfb-run --auto-servernum mvn test --batch-mode
 

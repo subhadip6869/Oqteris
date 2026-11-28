@@ -75,6 +75,7 @@ public class Tess4jOcrEngine {
         if (image == null) {
             return Collections.emptyList();
         }
+        configureNativeLibraryPath();
         Path tessDataDir = ensureTessDataDirectory();
         ITesseract tesseract = new Tesseract();
         tesseract.setDatapath(tessDataDir.toAbsolutePath().toString());
@@ -82,7 +83,15 @@ public class Tess4jOcrEngine {
         tesseract.setOcrEngineMode(ITessAPI.TessOcrEngineMode.OEM_LSTM_ONLY);
         tesseract.setPageSegMode(ITessAPI.TessPageSegMode.PSM_AUTO);
 
-        List<Word> rawWords = tesseract.getWords(image, ITessAPI.TessPageIteratorLevel.RIL_WORD);
+        List<Word> rawWords;
+        try {
+            rawWords = tesseract.getWords(image, ITessAPI.TessPageIteratorLevel.RIL_WORD);
+        } catch (UnsatisfiedLinkError e) {
+            throw new IOException(
+                    "Tesseract native library could not be loaded on this OS. " +
+                    "On Linux install 'libtesseract-dev' (e.g. sudo apt install tesseract-ocr libtesseract-dev); " +
+                    "on macOS run 'brew install tesseract'.", e);
+        }
         if (rawWords == null || rawWords.isEmpty()) {
             return Collections.emptyList();
         }
@@ -100,5 +109,27 @@ public class Tess4jOcrEngine {
             result.add(new OcrWord(text.trim(), box.x, box.y, box.width, box.height, w.getConfidence()));
         }
         return result;
+    }
+
+    private static void configureNativeLibraryPath() {
+        String existing = System.getProperty("jna.library.path", "");
+        List<String> candidates = List.of(
+                "/opt/homebrew/lib",
+                "/usr/local/lib",
+                "/usr/lib/x86_64-linux-gnu",
+                "/usr/lib/aarch64-linux-gnu"
+        );
+        StringBuilder sb = new StringBuilder(existing);
+        for (String dir : candidates) {
+            if (Files.isDirectory(Path.of(dir)) && !existing.contains(dir)) {
+                if (!sb.isEmpty()) {
+                    sb.append(java.io.File.pathSeparator);
+                }
+                sb.append(dir);
+            }
+        }
+        if (!sb.isEmpty()) {
+            System.setProperty("jna.library.path", sb.toString());
+        }
     }
 }
