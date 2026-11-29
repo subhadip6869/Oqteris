@@ -56,9 +56,7 @@ jpackage \
   --input target/package-input \
   --main-jar "$JAR_FILENAME" \
   --main-class "$MAIN_CLASS" \
-  --runtime-image target/custom-runtime \
-  --linux-shortcut \
-  --linux-menu-group "Office;Viewer;OriginSD;"
+  --runtime-image target/custom-runtime
 
 echo "=== [4/4] Packaging Native RPM Installer with jpackage (if rpmbuild available) ==="
 if command -v rpmbuild &> /dev/null; then
@@ -75,9 +73,7 @@ if command -v rpmbuild &> /dev/null; then
     --input target/package-input \
     --main-jar "$JAR_FILENAME" \
     --main-class "$MAIN_CLASS" \
-    --runtime-image target/custom-runtime \
-    --linux-shortcut \
-    --linux-menu-group "Office;Viewer;OriginSD;"
+    --runtime-image target/custom-runtime
 fi
 
 echo "=== Native Linux Packages generated successfully in dist/ ==="

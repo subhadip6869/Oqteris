@@ -41,44 +41,52 @@ public class LinuxDefaultViewerService implements DefaultViewerService {
         }
     }
 
+    /**
+     * Installs {@code oqteris.desktop} and the application icon under the user's XDG data directory
+     * without changing the default PDF handler.
+     */
+    public void registerAppPresence() throws Exception {
+        String userHome = System.getProperty("user.home", ".");
+
+        // 1. Install .desktop file
+        File appDir = new File(userHome, ".local/share/applications");
+        if (!appDir.exists()) {
+            appDir.mkdirs();
+        }
+        File desktopFile = new File(appDir, DESKTOP_FILE_NAME);
+
+        // 2. Install icon
+        File iconDir = new File(userHome, ".local/share/icons/hicolor/256x256/apps");
+        if (!iconDir.exists()) {
+            iconDir.mkdirs();
+        }
+        File logoIcon = new File(iconDir, "oqteris-app-icon.png");
+        AppResources.extractResourceToDisk(AppResources.APP_LOGO_PNG, logoIcon);
+
+        String launchExec = buildLaunchCommand();
+        try (FileWriter writer = new FileWriter(desktopFile)) {
+            writer.write("[Desktop Entry]\n");
+            writer.write("Type=Application\n");
+            writer.write("Version=1.0\n");
+            writer.write("Name=Oqteris\n");
+            writer.write("GenericName=PDF Reader & Editor\n");
+            writer.write("Comment=View, annotate, and verify digital signatures on PDF documents\n");
+            writer.write("Icon=" + logoIcon.getAbsolutePath() + "\n");
+            writer.write("Exec=" + launchExec + " %f\n");
+            writer.write("Terminal=false\n");
+            writer.write("MimeType=application/pdf;\n");
+            writer.write("Categories=Office;Viewer;Graphics;\n");
+            writer.write("StartupNotify=true\n");
+        }
+
+        // 3. Update desktop database
+        runCommand("update-desktop-database", appDir.getAbsolutePath());
+    }
+
     @Override
     public RegistrationResult registerAsDefault() {
         try {
-            String userHome = System.getProperty("user.home", ".");
-
-            // 1. Install .desktop file
-            File appDir = new File(userHome, ".local/share/applications");
-            if (!appDir.exists()) {
-                appDir.mkdirs();
-            }
-            File desktopFile = new File(appDir, DESKTOP_FILE_NAME);
-
-            // 2. Install icon
-            File iconDir = new File(userHome, ".local/share/icons/hicolor/256x256/apps");
-            if (!iconDir.exists()) {
-                iconDir.mkdirs();
-            }
-            File logoIcon = new File(iconDir, "oqteris-app-icon.png");
-            AppResources.extractResourceToDisk(AppResources.APP_LOGO_PNG, logoIcon);
-
-            String launchExec = buildLaunchCommand();
-            try (FileWriter writer = new FileWriter(desktopFile)) {
-                writer.write("[Desktop Entry]\n");
-                writer.write("Type=Application\n");
-                writer.write("Version=1.0\n");
-                writer.write("Name=Oqteris\n");
-                writer.write("GenericName=PDF Reader & Editor\n");
-                writer.write("Comment=View, annotate, and verify digital signatures on PDF documents\n");
-                writer.write("Icon=" + logoIcon.getAbsolutePath() + "\n");
-                writer.write("Exec=" + launchExec + " %f\n");
-                writer.write("Terminal=false\n");
-                writer.write("MimeType=application/pdf;\n");
-                writer.write("Categories=Office;Viewer;Graphics;\n");
-                writer.write("StartupNotify=true\n");
-            }
-
-            // 3. Update desktop database
-            runCommand("update-desktop-database", appDir.getAbsolutePath());
+            registerAppPresence();
 
             // 4. Register MIME association via xdg-mime
             if (isCommandAvailable("xdg-mime")) {

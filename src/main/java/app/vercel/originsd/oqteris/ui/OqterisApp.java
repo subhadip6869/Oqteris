@@ -43,14 +43,17 @@ public class OqterisApp extends Application {
 
         primaryStage.show();
 
-        // Ensure application presence (FriendlyAppName, SupportedTypes, icons) is registered in HKCU on Windows
-        if (System.getProperty("os.name", "").toLowerCase().contains("win")) {
+        // Ensure application presence is registered on Windows (HKCU) and Linux (oqteris.desktop)
+        String osName = System.getProperty("os.name", "").toLowerCase();
+        if (osName.contains("win") || osName.contains("linux") || osName.contains("unix")) {
             AsyncExecutor.execute(() -> {
                 try {
                     DefaultViewerService service =
                             DefaultViewerServiceFactory.getInstance();
                     if (service instanceof WindowsDefaultViewerService winService) {
                         winService.registerAppPresence();
+                    } else if (service instanceof LinuxDefaultViewerService linuxService) {
+                        linuxService.registerAppPresence();
                     }
                 } catch (Throwable ignored) {
                 }
