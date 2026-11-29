@@ -93,6 +93,110 @@ public class UpdateCheckerTest {
     }
 
     @Test
+    public void testLinuxPackageAssetSelectionByDistroPreference() {
+        String multiLinuxJson = """
+                {
+                  "tag_name": "v1.5.2",
+                  "name": "Oqteris 1.5.2",
+                  "body": "Release notes",
+                  "html_url": "https://github.com/subhadip6869/Oqteris/releases/tag/v1.5.2",
+                  "published_at": "2026-11-29T12:00:00Z",
+                  "assets": [
+                    {
+                      "name": "oqteris_1.5.2_amd64.deb",
+                      "browser_download_url": "https://github.com/subhadip6869/Oqteris/releases/download/v1.5.2/oqteris_1.5.2_amd64.deb",
+                      "size": 44040192,
+                      "content_type": "application/vnd.debian.binary-package"
+                    },
+                    {
+                      "name": "oqteris-1.5.2-1.x86_64.rpm",
+                      "browser_download_url": "https://github.com/subhadip6869/Oqteris/releases/download/v1.5.2/oqteris-1.5.2-1.x86_64.rpm",
+                      "size": 44500000,
+                      "content_type": "application/x-rpm"
+                    },
+                    {
+                      "name": "Oqteris-1.5.2-x86_64.AppImage",
+                      "browser_download_url": "https://github.com/subhadip6869/Oqteris/releases/download/v1.5.2/Oqteris-1.5.2-x86_64.AppImage",
+                      "size": 45000000,
+                      "content_type": "application/octet-stream"
+                    }
+                  ]
+                }
+                """;
+
+        ReleaseInfo release = UpdateCheckerService.parseReleaseJson(multiLinuxJson);
+        assertNotNull(release);
+
+        ReleaseAsset rpmAsset = release.findBestAssetForPlatform(TargetPlatform.LINUX, LinuxPackagePreference.RPM);
+        assertNotNull(rpmAsset);
+        assertEquals("oqteris-1.5.2-1.x86_64.rpm", rpmAsset.name());
+
+        ReleaseAsset debAsset = release.findBestAssetForPlatform(TargetPlatform.LINUX, LinuxPackagePreference.DEB);
+        assertNotNull(debAsset);
+        assertEquals("oqteris_1.5.2_amd64.deb", debAsset.name());
+
+        ReleaseAsset genericAsset = release.findBestAssetForPlatform(TargetPlatform.LINUX, LinuxPackagePreference.GENERIC);
+        assertNotNull(genericAsset);
+        assertEquals("Oqteris-1.5.2-x86_64.AppImage", genericAsset.name());
+
+        assertEquals("Linux (RPM)", TargetPlatform.LINUX.getDisplayName(LinuxPackagePreference.RPM));
+        assertEquals("Linux (DEB)", TargetPlatform.LINUX.getDisplayName(LinuxPackagePreference.DEB));
+        assertEquals("Linux", TargetPlatform.LINUX.getDisplayName(LinuxPackagePreference.GENERIC));
+    }
+
+    @Test
+    public void testLinuxOsReleaseParsing() {
+        String fedoraOsRelease = """
+                NAME="Fedora Linux"
+                VERSION="45 (Workstation Edition)"
+                ID=fedora
+                VERSION_ID=45
+                """;
+        assertEquals(LinuxPackagePreference.RPM, LinuxPackagePreference.parseFromOsRelease(fedoraOsRelease).orElseThrow());
+
+        String rockyOsRelease = """
+                NAME="Rocky Linux"
+                ID="rocky"
+                ID_LIKE="rhel centos fedora"
+                """;
+        assertEquals(LinuxPackagePreference.RPM, LinuxPackagePreference.parseFromOsRelease(rockyOsRelease).orElseThrow());
+
+        String nobaraOsRelease = """
+                NAME="Nobara Linux"
+                ID=nobara
+                ID_LIKE="fedora"
+                """;
+        assertEquals(LinuxPackagePreference.RPM, LinuxPackagePreference.parseFromOsRelease(nobaraOsRelease).orElseThrow());
+
+        String openSuseOsRelease = """
+                NAME="openSUSE Tumbleweed"
+                ID="opensuse-tumbleweed"
+                ID_LIKE="opensuse suse"
+                """;
+        assertEquals(LinuxPackagePreference.RPM, LinuxPackagePreference.parseFromOsRelease(openSuseOsRelease).orElseThrow());
+
+        String ubuntuOsRelease = """
+                NAME="Ubuntu"
+                ID=ubuntu
+                ID_LIKE=debian
+                """;
+        assertEquals(LinuxPackagePreference.DEB, LinuxPackagePreference.parseFromOsRelease(ubuntuOsRelease).orElseThrow());
+
+        String mintOsRelease = """
+                NAME="Linux Mint"
+                ID=linuxmint
+                ID_LIKE="ubuntu debian"
+                """;
+        assertEquals(LinuxPackagePreference.DEB, LinuxPackagePreference.parseFromOsRelease(mintOsRelease).orElseThrow());
+
+        String archOsRelease = """
+                NAME="Arch Linux"
+                ID=arch
+                """;
+        assertEquals(LinuxPackagePreference.GENERIC, LinuxPackagePreference.parseFromOsRelease(archOsRelease).orElseThrow());
+    }
+
+    @Test
     public void testDownloadedPackageCleanupSafety() throws Exception {
         Path tempPkg = Files.createTempFile("oqteris-test-cleanup-", ".msi");
         assertTrue(Files.exists(tempPkg));

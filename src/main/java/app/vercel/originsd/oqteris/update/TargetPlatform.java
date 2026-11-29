@@ -27,4 +27,11 @@ public enum TargetPlatform {
             case UNKNOWN -> "Cross-Platform";
         };
     }
+
+    public String getDisplayName(LinuxPackagePreference linuxPreference) {
+        if (this == LINUX && linuxPreference != null && linuxPreference != LinuxPackagePreference.GENERIC) {
+            return "Linux (" + linuxPreference.name() + ")";
+        }
+        return getDisplayName();
+    }
 }

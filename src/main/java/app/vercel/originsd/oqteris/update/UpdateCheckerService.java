@@ -241,8 +241,22 @@ public class UpdateCheckerService {
             }
         } else if (platform == TargetPlatform.LINUX) {
             if (lowerName.endsWith(".deb")) {
-                String cmd = String.format("xdg-open \"%s\" || (sudo dpkg -i \"%s\" && rm -f \"%s\")", absPath, absPath, absPath);
-                new ProcessBuilder("sh", "-c", cmd).start();
+                new ProcessBuilder(
+                        "sh",
+                        "-c",
+                        "xdg-open \"$1\" || (sudo dpkg -i \"$1\" && rm -f \"$1\")",
+                        "oqteris-updater",
+                        absPath
+                ).start();
+                terminateApp();
+            } else if (lowerName.endsWith(".rpm")) {
+                new ProcessBuilder(
+                        "sh",
+                        "-c",
+                        buildLinuxRpmInstallScript(),
+                        "oqteris-updater",
+                        absPath
+                ).start();
                 terminateApp();
             } else if (lowerName.endsWith(".appimage")) {
                 new ProcessBuilder("chmod", "+x", absPath).start().waitFor();
@@ -252,6 +266,20 @@ public class UpdateCheckerService {
                 new ProcessBuilder("xdg-open", packagePath.getParent().toAbsolutePath().toString()).start();
             }
         }
+    }
+
+    private static String buildLinuxRpmInstallScript() {
+        return "if ! xdg-open \"$1\"; then "
+                + "if command -v pkexec >/dev/null 2>&1; then "
+                + "if command -v dnf >/dev/null 2>&1; then pkexec dnf install -y \"$1\" && rm -f \"$1\"; "
+                + "elif command -v zypper >/dev/null 2>&1; then pkexec zypper --non-interactive install --allow-unsigned-rpm \"$1\" && rm -f \"$1\"; "
+                + "else pkexec rpm -Uvh \"$1\" && rm -f \"$1\"; fi; "
+                + "else "
+                + "if command -v dnf >/dev/null 2>&1; then sudo dnf install -y \"$1\" && rm -f \"$1\"; "
+                + "elif command -v zypper >/dev/null 2>&1; then sudo zypper --non-interactive install --allow-unsigned-rpm \"$1\" && rm -f \"$1\"; "
+                + "else sudo rpm -Uvh \"$1\" && rm -f \"$1\"; fi; "
+                + "fi; "
+                + "fi";
     }
 
     private void terminateApp() {

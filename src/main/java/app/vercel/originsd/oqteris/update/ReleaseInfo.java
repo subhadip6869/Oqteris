@@ -31,6 +31,16 @@ public record ReleaseInfo(
      * Finds the best matching installable asset for the specified platform.
      */
     public ReleaseAsset findBestAssetForPlatform(TargetPlatform platform) {
+        return findBestAssetForPlatform(
+                platform,
+                platform == TargetPlatform.LINUX ? LinuxPackagePreference.detectCurrent() : LinuxPackagePreference.GENERIC
+        );
+    }
+
+    /**
+     * Finds the best matching installable asset for the specified platform and Linux package preference.
+     */
+    public ReleaseAsset findBestAssetForPlatform(TargetPlatform platform, LinuxPackagePreference linuxPreference) {
         if (assets.isEmpty()) return null;
 
         return switch (platform) {
@@ -53,7 +63,24 @@ public record ReleaseInfo(
                     ".zip",
                     ".jar"
             );
-            case LINUX -> findFirstMatching(
+            case LINUX -> findBestLinuxAsset(linuxPreference);
+            case UNKNOWN -> findFirstMatching(".zip", ".jar");
+        };
+    }
+
+    private ReleaseAsset findBestLinuxAsset(LinuxPackagePreference linuxPreference) {
+        LinuxPackagePreference preference = linuxPreference != null ? linuxPreference : LinuxPackagePreference.GENERIC;
+        return switch (preference) {
+            case RPM -> findFirstMatching(
+                    ".rpm",
+                    ".AppImage",
+                    ".deb",
+                    "-linux.tar.gz",
+                    ".tar.gz",
+                    ".zip",
+                    ".jar"
+            );
+            case DEB -> findFirstMatching(
                     ".deb",
                     ".AppImage",
                     ".rpm",
@@ -62,7 +89,15 @@ public record ReleaseInfo(
                     ".zip",
                     ".jar"
             );
-            case UNKNOWN -> findFirstMatching(".zip", ".jar");
+            case GENERIC -> findFirstMatching(
+                    ".AppImage",
+                    "-linux.tar.gz",
+                    ".tar.gz",
+                    ".deb",
+                    ".rpm",
+                    ".zip",
+                    ".jar"
+            );
         };
     }
 

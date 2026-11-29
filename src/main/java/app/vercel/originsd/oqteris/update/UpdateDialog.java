@@ -26,6 +26,7 @@ public class UpdateDialog extends Stage {
 
     private final ReleaseInfo release;
     private final TargetPlatform platform;
+    private final LinuxPackagePreference linuxPreference;
     private final ReleaseAsset selectedAsset;
 
     private final ProgressBar progressBar = new ProgressBar(0);
@@ -41,7 +42,10 @@ public class UpdateDialog extends Stage {
     public UpdateDialog(Stage owner, ReleaseInfo release) {
         this.release = release;
         this.platform = TargetPlatform.current();
-        this.selectedAsset = release.findBestAssetForPlatform(platform);
+        this.linuxPreference = platform == TargetPlatform.LINUX
+                ? LinuxPackagePreference.detectCurrent()
+                : LinuxPackagePreference.GENERIC;
+        this.selectedAsset = release.findBestAssetForPlatform(platform, linuxPreference);
 
         initOwner(owner);
         initModality(Modality.APPLICATION_MODAL);
@@ -78,7 +82,7 @@ public class UpdateDialog extends Stage {
         VBox packageBox = new VBox(5);
         packageBox.setStyle("-fx-background-color: #f0f9ff; -fx-border-color: #bae6fd; -fx-border-radius: 6px; -fx-background-radius: 6px; -fx-padding: 10px 12px;");
 
-        Label platformLabel = new Label("Detected OS: " + platform.getDisplayName());
+        Label platformLabel = new Label("Detected OS: " + platform.getDisplayName(linuxPreference));
         platformLabel.setWrapText(true);
         platformLabel.setMaxWidth(Double.MAX_VALUE);
         platformLabel.setStyle("-fx-font-size: 11px; -fx-font-weight: bold; -fx-text-fill: #0369a1;");
