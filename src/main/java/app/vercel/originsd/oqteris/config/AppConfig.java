@@ -30,7 +30,7 @@ public final class AppConfig {
      * Resolves the authoritative OS-specific application data directory:
      * - Windows: %LOCALAPPDATA%\OriginSD\Oqteris\
      * - macOS: ~/Library/Application Support/OriginSD/Oqteris/
-     * - Linux: ~/.local/share/originsd/oqteris/
+     * - Linux: ~/.local/share/OriginSD/Oqteris/
      */
     public static Path getAppDataDirectory() {
         String customDir = System.getProperty("oqteris.config.dir");
@@ -57,8 +57,8 @@ public final class AppConfig {
         } else {
             String xdgData = System.getenv("XDG_DATA_HOME");
             basePath = (xdgData != null && !xdgData.isBlank())
-                    ? Path.of(xdgData, "originsd", APP_DIR_NAME.toLowerCase())
-                    : Path.of(System.getProperty("user.home"), ".local", "share", "originsd", APP_DIR_NAME.toLowerCase());
+                    ? Path.of(xdgData, PUBLISHER, APP_DIR_NAME)
+                    : Path.of(System.getProperty("user.home"), ".local", "share", PUBLISHER, APP_DIR_NAME);
         }
 
         try {

@@ -15,8 +15,33 @@ public class AppConfigTest {
         Path appDataDir = AppConfig.getAppDataDirectory();
         assertNotNull(appDataDir);
         assertTrue(Files.exists(appDataDir));
-        assertTrue(appDataDir.toString().contains("OriginSD") || appDataDir.toString().contains("originsd"));
-        assertTrue(appDataDir.toString().contains("Oqteris") || appDataDir.toString().contains("oqteris"));
+        assertEquals(AppConfig.APP_DIR_NAME, appDataDir.getFileName().toString());
+        assertEquals(AppConfig.PUBLISHER, appDataDir.getParent().getFileName().toString());
+    }
+
+    @Test
+    public void testLinuxAppDataDirectoryExactCase(@TempDir Path tempHome) {
+        String originalOs = System.getProperty("os.name");
+        String originalHome = System.getProperty("user.home");
+        String originalCustomDir = System.getProperty("oqteris.config.dir");
+        try {
+            System.clearProperty("oqteris.config.dir");
+            System.setProperty("os.name", "Linux");
+            System.setProperty("user.home", tempHome.toString());
+
+            Path appDataDir = AppConfig.getAppDataDirectory();
+            assertEquals("Oqteris", appDataDir.getFileName().toString());
+            assertEquals("OriginSD", appDataDir.getParent().getFileName().toString());
+
+            String xdgData = System.getenv("XDG_DATA_HOME");
+            if (xdgData == null || xdgData.isBlank()) {
+                assertEquals(tempHome.resolve(Path.of(".local", "share", "OriginSD", "Oqteris")), appDataDir);
+            }
+        } finally {
+            if (originalOs != null) System.setProperty("os.name", originalOs);
+            if (originalHome != null) System.setProperty("user.home", originalHome);
+            if (originalCustomDir != null) System.setProperty("oqteris.config.dir", originalCustomDir);
+        }
     }
 
     @Test

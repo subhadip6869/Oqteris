@@ -64,7 +64,7 @@ All writable runtime data, user preferences, crash recovery files, and security 
 
 - **Windows:** `%LOCALAPPDATA%\OriginSD\Oqteris\` (e.g. `C:\Users\<user>\AppData\Local\OriginSD\Oqteris\`)
 - **macOS:** `~/Library/Application Support/OriginSD/Oqteris/`
-- **Linux:** `~/.local/share/originsd/oqteris/` (respects `$XDG_DATA_HOME`)
+- **Linux:** `~/.local/share/OriginSD/Oqteris/` (respects `$XDG_DATA_HOME`)
 
 ### Persistent Files
 - `settings.json`: User-configurable preferences managed with Jackson (`UserSettingsService`).
